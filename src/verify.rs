@@ -10,6 +10,9 @@ use oid_registry::{
 // P-521 is only supported by aws-lc-rs
 #[cfg(any(feature = "verify-aws", feature = "verify-aws-fips"))]
 use oid_registry::OID_NIST_EC_P521;
+// ML-DSA (FIPS 204) is only supported by aws-lc-rs
+#[cfg(any(feature = "verify-aws", feature = "verify-aws-fips"))]
+use oid_registry::{OID_SIG_ML_DSA_44, OID_SIG_ML_DSA_65, OID_SIG_ML_DSA_87};
 
 // Since the `signature` object is similar in ring and in aws-lc-rs, we just use simple logic
 // to determine which one to use.
@@ -65,6 +68,19 @@ pub fn verify_signature(
     } else if *signature_algorithm == OID_SIG_ED25519 {
         &signature::ED25519
     } else {
+        #[cfg(any(feature = "verify-aws", feature = "verify-aws-fips"))]
+        {
+            let verification_alg = get_ml_dsa_verification_algo(signature_algorithm)
+                .ok_or(X509Error::SignatureUnsupportedAlgorithm)?;
+            // RFC 9881 section 2: "The contents of the parameters component for each algorithm
+            // MUST be absent."
+            if signature_algorithm_parameters.is_some() || public_key.algorithm.parameters.is_some()
+            {
+                return Err(X509Error::InvalidAlgorithmIdentifier);
+            }
+            verification_alg
+        }
+        #[cfg(not(any(feature = "verify-aws", feature = "verify-aws-fips")))]
         return Err(X509Error::SignatureUnsupportedAlgorithm);
     };
     // get public key
@@ -75,6 +91,22 @@ pub fn verify_signature(
     // verify signature
     key.verify(raw_data, signature_value.as_raw_slice())
         .or(Err(X509Error::SignatureVerificationError))
+}
+
+/// Get the verification algorithm for an ML-DSA signature (RFC 9881), if any.
+#[cfg(any(feature = "verify-aws", feature = "verify-aws-fips"))]
+fn get_ml_dsa_verification_algo(
+    signature_algorithm: &asn1_rs::Oid,
+) -> Option<&'static dyn signature::VerificationAlgorithm> {
+    if *signature_algorithm == OID_SIG_ML_DSA_44 {
+        Some(&signature::ML_DSA_44)
+    } else if *signature_algorithm == OID_SIG_ML_DSA_65 {
+        Some(&signature::ML_DSA_65)
+    } else if *signature_algorithm == OID_SIG_ML_DSA_87 {
+        Some(&signature::ML_DSA_87)
+    } else {
+        None
+    }
 }
 
 /// Find the verification algorithm for the given EC curve and SHA digest size
