@@ -1,7 +1,7 @@
 use crate::error::X509Error;
 use crate::prelude::format_serial;
 use crate::x509::X509Name;
-use asn1_rs::{Any, DerParser, DynTagged, Header, InnerError, Input, Oid, Tag};
+use asn1_rs::{Any, Class, DerParser, DynTagged, Header, InnerError, Input, Oid, Tag};
 use nom::{Err, IResult, Input as _};
 use std::fmt;
 
@@ -87,6 +87,13 @@ impl<'a> DerParser<'a> for GeneralName<'a> {
         header: &'_ Header<'a>,
         input: Input<'a>,
     ) -> IResult<Input<'a>, Self, Self::Error> {
+        // All GeneralName alternatives are context-specific tags (RFC5280, 4.2.1.6).
+        // A UNIVERSAL tag with the same number is a different type (X.690, 8.1.2), so
+        // it must not be read as a name.
+        header
+            .assert_class(Class::ContextSpecific)
+            .map_err(|e| Err::Error(e.into()))?;
+
         let (rem, gn) = match header.tag().0 {
             0 => {
                 // AnotherName ::= SEQUENCE {
@@ -175,4 +182,42 @@ fn ia5str_relaxed(input: Input<'_>) -> Result<(Input<'_>, &str), Err<X509Error>>
     let s = std::str::from_utf8(input.as_bytes2())
         .map_err(|_| Err::Failure(X509Error::DerParser(InnerError::StringInvalidCharset)))?;
     Ok((rem, s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use asn1_rs::Input;
+    use hex_literal::hex;
+
+    use crate::extensions::SubjectAlternativeName;
+
+    #[test]
+    fn general_name_dnsname() {
+        // [2] IMPLICIT IA5String "example.com"
+        let der = hex!("82 0B 65 78 61 6D 70 6C 65 2E 63 6F 6D");
+        let (rem, gn) = GeneralName::parse_der(Input::from(&der[..])).expect("dNSName");
+        assert!(rem.is_empty());
+        assert_eq!(gn, GeneralName::DNSName("example.com"));
+    }
+
+    #[test]
+    fn general_name_rejects_universal_class() {
+        // Same tag number (2), but UNIVERSAL class: this is an INTEGER, not a dNSName.
+        let der = hex!("02 0B 65 78 61 6D 70 6C 65 2E 63 6F 6D");
+        assert!(
+            GeneralName::parse_der(Input::from(&der[..])).is_err(),
+            "UNIVERSAL INTEGER must not be read as a dNSName"
+        );
+    }
+
+    #[test]
+    fn subject_alt_name_rejects_universal_class() {
+        // SEQUENCE { INTEGER "example.com" }
+        let der = hex!("30 0D 02 0B 65 78 61 6D 70 6C 65 2E 63 6F 6D");
+        assert!(
+            SubjectAlternativeName::parse_der(Input::from(&der[..])).is_err(),
+            "SAN with a UNIVERSAL class entry must be rejected"
+        );
+    }
 }
