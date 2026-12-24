@@ -1,7 +1,7 @@
 use crate::error::X509Error;
 use crate::prelude::format_serial;
 use crate::x509::X509Name;
-use asn1_rs::{Any, DerParser, DynTagged, Header, InnerError, Input, Oid, Tag};
+use asn1_rs::{Any, Class, DerParser, DynTagged, Header, InnerError, Input, Oid, Tag};
 use nom::{Err, IResult, Input as _};
 use std::fmt;
 
@@ -87,6 +87,10 @@ impl<'a> DerParser<'a> for GeneralName<'a> {
         header: &'_ Header<'a>,
         input: Input<'a>,
     ) -> IResult<Input<'a>, Self, Self::Error> {
+        // GeneralName is a CHOICE of context-specific tags [0]..[8].
+        header
+            .assert_class(Class::ContextSpecific)
+            .map_err(|e| Err::Error(X509Error::Der(e)))?;
         let (rem, gn) = match header.tag().0 {
             0 => {
                 // AnotherName ::= SEQUENCE {
@@ -135,9 +139,12 @@ impl<'a> DerParser<'a> for GeneralName<'a> {
                 (rem, GeneralName::RegisteredID(oid))
             }
             _ => {
-                let rem = input.take_from(input.input_len());
-                let any = Any::new(header.clone(), input);
-                (rem, GeneralName::Invalid(any))
+                return Err(Err::Error(X509Error::DerParser(
+                    InnerError::UnexpectedTag {
+                        expected: None,
+                        actual: header.tag(),
+                    },
+                )));
             }
         };
         Ok((rem, gn))
@@ -175,4 +182,31 @@ fn ia5str_relaxed(input: Input<'_>) -> Result<(Input<'_>, &str), Err<X509Error>>
     let s = std::str::from_utf8(input.as_bytes2())
         .map_err(|_| Err::Failure(X509Error::DerParser(InnerError::StringInvalidCharset)))?;
     Ok((rem, s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(bytes: &[u8]) -> Result<GeneralName<'_>, Err<X509Error>> {
+        GeneralName::parse_der(Input::from(bytes)).map(|(_, gn)| gn)
+    }
+
+    #[test]
+    fn parse_context_specific_general_name() {
+        assert_eq!(parse(&[0x82, 1, b'a']).unwrap(), GeneralName::DNSName("a"));
+    }
+
+    #[test]
+    fn reject_non_context_specific_class() {
+        // Application class [2] and private class [2] must not be accepted as GeneralName.
+        assert!(parse(&[0x42, 1, b'a']).is_err());
+        assert!(parse(&[0xc2, 1, b'a']).is_err());
+    }
+
+    #[test]
+    fn reject_invalid_tag() {
+        // Tag 10 is not part of GeneralName CHOICE.
+        assert!(parse(&[0x8a, 0]).is_err());
+    }
 }
