@@ -59,17 +59,13 @@ impl RSAPublicKey<'_> {
 
     /// Return the key size (in bits) or 0
     pub fn key_size(&self) -> usize {
-        if self.modulus.is_empty() {
+        // Skip leading zero bytes, including the DER sign padding byte.
+        let Some(first_nonzero) = self.modulus.iter().position(|&byte| byte != 0) else {
             return 0;
-        }
-        // DER encoding prepends a 0x00 byte to positive integers whose MSB is set.
-        // Strip only the leading zero padding byte, not arbitrary first bytes.
-        let modulus = if self.modulus[0] == 0x00 {
-            &self.modulus[1..]
-        } else {
-            self.modulus
         };
-        8 * modulus.len()
+        let modulus = &self.modulus[first_nonzero..];
+        // Leading zero bits of the most significant byte are not part of the key size.
+        8 * modulus.len() - modulus[0].leading_zeros() as usize
     }
 }
 
@@ -162,9 +158,27 @@ mod tests {
     #[test]
     fn key_size_no_padding_msb_clear() {
         // Modulus whose first byte has MSB clear (no DER padding needed).
-        let modulus = &[0x7F, 0xFF, 0xFF, 0xFF]; // 4 bytes = 32 bits
+        let modulus = &[0x7F, 0xFF, 0xFF, 0xFF]; // 31 significant bits
         let key = rsa_key(modulus);
-        assert_eq!(key.key_size(), 32);
+        assert_eq!(key.key_size(), 31);
+    }
+
+    #[test]
+    fn key_size_exact_bit_lengths() {
+        let mut modulus_2041 = vec![0xFF; 256];
+        modulus_2041[0] = 0x01;
+        assert_eq!(rsa_key(&modulus_2041).key_size(), 2041);
+
+        let mut modulus_2047 = vec![0xFF; 256];
+        modulus_2047[0] = 0x7F;
+        assert_eq!(rsa_key(&modulus_2047).key_size(), 2047);
+
+        let mut modulus_2050 = vec![0xFF; 257];
+        modulus_2050[0] = 0x03;
+        assert_eq!(rsa_key(&modulus_2050).key_size(), 2050);
+
+        assert_eq!(rsa_key(&[0x01]).key_size(), 1);
+        assert_eq!(rsa_key(&[0x00]).key_size(), 0);
     }
 
     #[test]
