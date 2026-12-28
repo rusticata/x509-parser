@@ -744,6 +744,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_x509_name_with_uid() {
+        // SEQUENCE { SET { SEQUENCE { OID 0.9.2342.19200300.100.1.1, UTF8String "user" } } }
+        let bytes =
+            &hex!("30 16 31 14 30 12 06 0A 09 92 26 89 93 F2 2C 64 01 01 0C 04 75 73 65 72");
+
+        let (rem, name) = X509Name::parse_der(Input::from(bytes)).expect("X.509 name");
+        assert!(rem.is_empty());
+        assert_eq!(name.to_string(), String::from("UID=user"));
+    }
+
+    #[test]
     fn parse_x509_validity() {
         // bytes for Validity in assets/v1.der
         let bytes = &hex!("30 1E 17 0D 31 39 31 31 32 37 31 34 35 33 33 31 5A 17 0D 32 39 31 31 32 37 31 34 35 35 31 31 5A");

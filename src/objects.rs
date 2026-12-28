@@ -40,6 +40,7 @@ static ABBREV_MAP: LazyLock<HashMap<Oid<'static>, &'static str>> = LazyLock::new
     m.insert(OID_X509_ORGANIZATIONAL_UNIT, "OU");
     m.insert(OID_DOMAIN_COMPONENT, "DC");
     m.insert(OID_PKCS9_EMAIL_ADDRESS, "Email");
+    m.insert(oid! {0.9.2342.19200300.100.1.1}, "UID");
     m
 });
 
@@ -85,5 +86,12 @@ mod tests {
         //     OID_PKCS1_SHA1WITHRSA => (),
         //     _ => (),
         // }
+    }
+
+    #[test]
+    fn test_uid_oid() {
+        let uid = oid! {0.9.2342.19200300.100.1.1};
+        assert_eq!(oid2abbrev(&uid, oid_registry()), Ok("UID"));
+        assert_eq!(oid2sn(&uid, oid_registry()), Ok("uid"));
     }
 }
